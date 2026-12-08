@@ -7,16 +7,15 @@
    pip install -r requirements.txt
    ```
 
-## 2. Get the real data (15–30 min, depends on internet)
-1. Log in to Kaggle and open https://www.kaggle.com/datasets/sobhanmoosavi/us-road-construction-and-closures
-2. Click **Download**, unzip, and move the CSV into the `data/` folder.
-
-## 3. Run the analysis (5–30 min)
+## 2 + 3. Get the data and run the analysis (one command)
 ```bash
-python pipeline/build.py --input data/<the-csv-name>.csv
+python pipeline/build.py
 ```
+This downloads the dataset with **kagglehub** the first time (a few GB, cached afterwards), then runs everything.
 - If your laptop has 8 GB RAM or less, or it's very slow, use a few states:
-  `python pipeline/build.py --input data/<the-csv-name>.csv --states FL CA TX AZ`
+  `python pipeline/build.py --states FL CA TX AZ`
+- If kagglehub asks for credentials: run `python -c "import kagglehub; kagglehub.login()"` once.
+- Already downloaded the CSV by hand? Use `python pipeline/build.py --input data/<file>.csv`
 - When it finishes it prints the results and writes:
   `web/data/*.json` (website data), `figures/*.png` (charts for your report), `results/*.csv` (tables).
 - Check that the yellow "FAKE test data" banner is gone from the website (step 4). If it's still there,

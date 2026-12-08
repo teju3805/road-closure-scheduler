@@ -70,10 +70,10 @@ data/                    put the Kaggle CSV here (NOT uploaded to GitHub, it's t
 ```bash
 pip install -r requirements.txt
 
-# 1. Download the dataset from Kaggle (link below) and put the CSV in data/
-# 2. Run the pipeline (all states, or a few states if your laptop has little RAM)
-python pipeline/build.py --input data/US_Closures.csv
-python pipeline/build.py --input data/US_Closures.csv --states FL CA TX AZ
+# Downloads the dataset with kagglehub (first run only) and runs the whole pipeline
+python pipeline/build.py
+python pipeline/build.py --states FL CA TX AZ        # faster, fewer states
+python pipeline/build.py --input data/US_Closures.csv  # if you downloaded the CSV yourself
 
 # 3. Preview the website locally
 cd web

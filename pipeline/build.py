@@ -15,6 +15,7 @@ One script that runs the whole project:
   8. Save charts (figures/), tables (results/) and JSON for the web app (web/data/)
 
 Usage (from the project folder):
+    python pipeline/build.py                                   # downloads the data with kagglehub
     python pipeline/build.py --input data/US_Closures.csv
     python pipeline/build.py --input data/US_Closures.csv --states FL CA TX   # faster
 """
@@ -381,10 +382,27 @@ def figures(summary, fc):
     plt.close(fig)
 
 
+# --------------------------------------------------------------------------- download
+def download_from_kaggle():
+    """Download the dataset with kagglehub (cached after the first time) and return the CSV path."""
+    try:
+        import kagglehub
+    except ImportError:
+        raise SystemExit("kagglehub is not installed: pip install kagglehub  (or pass --input path/to/file.csv)")
+    log("Downloading dataset from Kaggle with kagglehub (first time only, it is a few GB) ...")
+    folder = kagglehub.dataset_download("sobhanmoosavi/us-road-construction-and-closures")
+    csvs = [os.path.join(r, f) for r, _, fs in os.walk(folder) for f in fs if f.lower().endswith(".csv")]
+    if not csvs:
+        raise SystemExit(f"No CSV found in {folder}")
+    path = max(csvs, key=os.path.getsize)
+    log(f"Using {path}")
+    return path
+
+
 # --------------------------------------------------------------------------- main
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--input", required=True, help="path to the Kaggle CSV")
+    ap.add_argument("--input", help="path to the Kaggle CSV (leave out to download it with kagglehub)")
     ap.add_argument("--states", nargs="*", help="only these states, e.g. FL CA TX (faster)")
     ap.add_argument("--max-train-rows", type=int, default=400_000)
     ap.add_argument("--trees", type=int, default=150)
@@ -393,6 +411,8 @@ def main():
 
     for d in (FIG_DIR, RES_DIR, WEB_DATA):
         os.makedirs(d, exist_ok=True)
+    if not a.input:
+        a.input = download_from_kaggle()
     t_start = time.time()
     df, raw_rows, is_test = load(a.input, a.states)
     df = add_features(df)
