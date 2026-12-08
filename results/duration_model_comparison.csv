@@ -1,0 +1,4 @@
+,r2_log,mae_hrs,median_ae_hrs,train_sec
+Median baseline,-0.029,30.86,4.85,0.0
+Linear Regression,0.142,31.04,5.24,0.3
+Random Forest,0.474,25.74,3.22,236.8

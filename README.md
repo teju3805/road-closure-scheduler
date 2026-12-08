@@ -84,15 +84,29 @@ python -m http.server 8000      # then open http://localhost:8000
 
 ## Results
 
-_Fill in after running on the real data (numbers are printed by the pipeline and saved in `results/`):_
+Run on the full Kaggle dataset (all 50 states).
 
 | | Result |
 |---|---|
-| Records after cleaning | |
-| Forecast: SARIMA MAPE vs seasonal naive | |
-| Duration model: Random Forest R² / median error | |
-| Busiest state / city | |
-| Example recommendation (city, month → best slot) | |
+| Records | 6,170,627 raw → **5,605,583** after cleaning, 50 states, 22,115 cities, Feb 2016 – Dec 2021 |
+| Busiest states | Florida (708k), New York (534k), California (534k), Pennsylvania, Arizona |
+| Busiest cities | Phoenix AZ (225k), New York NY (154k), Miami FL (151k), Brooklyn NY, Chicago IL |
+| When | Most closures start around **09:00**; busiest month is **October**; median closure length **6 h** |
+| Hotspots | **354** of 10,417 grid cells (0.25°) are statistical hotspots (z ≥ 1.96) |
+| Forecast (test = 2021) | **SARIMA MAPE 27.5%** vs. seasonal-naive 49.3% |
+| Duration model | **Random Forest R² = 0.474**, median error **3.2 h** (Linear Regression R² 0.142, median baseline −0.03) |
+| Top features | Year, start hour, month, longitude, latitude, city activity |
+| Example (Phoenix, July) | Best: Sun / Sat / Tue **23:00**. Worst: weekday **16:00–17:00** (evening rush hour) |
+
+### Key finding: the data changes a lot over time
+
+Closures recorded per year grew from 139k (2016) to 2.9M (2021), and the median closure length moved from
+6 h (2016) to 63 h (2019) to 2.3 h (2021) as data sources changed. A model trained on 2016–2020 and tested on 2021
+did worse than a simple median guess (R² −0.79). Adding **Year** as a feature and using a random split fixed this
+(R² 0.474). The scheduler predicts for the most recent year (2021).
+
+![Forecast](figures/07_forecast.png)
+![Feature importance](figures/08_feature_importance.png)
 
 ## Dataset
 
