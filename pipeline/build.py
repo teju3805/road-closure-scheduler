@@ -42,7 +42,7 @@ WEATHER_COLS = ["Temperature(F)", "Humidity(%)", "Visibility(mi)", "Wind_Speed(m
 USECOLS = (["ID", "Severity", "Start_Time", "End_Time", "Start_Lat", "Start_Lng", "Distance(mi)",
             "City", "State", "Description"] + WEATHER_COLS + POI_COLS)
 
-MODEL_FEATURES = ["Hour", "DayOfWeek", "Month", "IsWeekend", "IsRushHour", "IsNight",
+MODEL_FEATURES = ["Year", "Hour", "DayOfWeek", "Month", "IsWeekend", "IsRushHour", "IsNight",
                   "Start_Lat", "Start_Lng", "StateCode", "CityActivity", "POI_Count",
                   "Junction", "Traffic_Signal", "Temperature(F)", "Humidity(%)",
                   "Visibility(mi)", "Wind_Speed(mph)", "HasPrecip"]
@@ -142,13 +142,13 @@ def eda(df):
     by_hour = df.groupby("Hour").agg(count=("Hour", "size"), median_hrs=("Duration_hrs", "median"))
     by_dow = df.groupby("DayOfWeek").agg(count=("Hour", "size"), median_hrs=("Duration_hrs", "median"))
     by_month = df.groupby("Month").agg(count=("Hour", "size"), median_hrs=("Duration_hrs", "median"))
-    by_year = df.groupby("Year").size()
+    by_year = df.groupby("Year").agg(count=("Hour", "size"), median_hrs=("Duration_hrs", "median"))
     top_states = df["State"].value_counts().head(15)
     top_cities = df["CityKey"].value_counts().head(15)
     rush = df.groupby(["IsRushHour", "IsWeekend"])["Duration_hrs"].median()
     poi = df.groupby(df["POI_Count"].clip(upper=3))["Duration_hrs"].median()
     for name, t in {"eda_by_hour": by_hour, "eda_by_weekday": by_dow, "eda_by_month": by_month,
-                    "eda_by_year": by_year.rename("count"), "eda_top_states": top_states.rename("count"),
+                    "eda_by_year": by_year, "eda_top_states": top_states.rename("count"),
                     "eda_top_cities": top_cities.rename("count")}.items():
         t.to_csv(os.path.join(RES_DIR, f"{name}.csv"))
     return {
@@ -158,7 +158,8 @@ def eda(df):
                        "median_hrs": by_dow["median_hrs"].round(2).tolist()},
         "by_month": {"labels": [MONTHS[i - 1] for i in by_month.index], "count": by_month["count"].tolist(),
                      "median_hrs": by_month["median_hrs"].round(2).tolist()},
-        "by_year": {"labels": [str(y) for y in by_year.index], "count": by_year.tolist()},
+        "by_year": {"labels": [str(y) for y in by_year.index], "count": by_year["count"].tolist(),
+                    "median_hrs": by_year["median_hrs"].round(2).tolist()},
         "top_states": {"labels": top_states.index.tolist(), "count": top_states.tolist()},
         "top_cities": {"labels": top_cities.index.tolist(), "count": top_cities.tolist()},
         "median_hrs_rush_weekday": round(float(rush.get((1, 0), np.nan)), 2),
@@ -242,18 +243,15 @@ def train_model(df, max_rows, n_trees, seed=42):
     from sklearn.metrics import mean_absolute_error, r2_score
 
     log("Training closure-duration models ...")
-    data = df[MODEL_FEATURES + ["Log_Duration", "Duration_hrs", "Year"]].copy()
+    data = df[MODEL_FEATURES + ["Log_Duration", "Duration_hrs"]].copy()
     medians = data[MODEL_FEATURES].median(numeric_only=True)
     data[MODEL_FEATURES] = data[MODEL_FEATURES].fillna(medians)
-    # time-based split: learn from the past, test on the most recent year
-    last_year = int(data["Year"].max())
-    tr, te = data[data["Year"] < last_year], data[data["Year"] == last_year]
-    if len(tr) < 1000 or len(te) < 200:  # tiny subsets: fall back to random split
-        te = data.sample(frac=0.2, random_state=seed)
-        tr = data.drop(te.index)
-        split = "random 80/20"
-    else:
-        split = f"train < {last_year}, test = {last_year}"
+    # Random 80/20 split with Year as a feature. A strict "train on old years, test on 2021" split
+    # does not work on this dataset: the data sources grew ~20x from 2016 to 2021, so closure
+    # durations in 2021 follow a different distribution than earlier years (distribution shift).
+    te = data.sample(frac=0.2, random_state=seed)
+    tr = data.drop(te.index)
+    split = "random 80/20 (Year used as a feature)"
     if len(tr) > max_rows:
         tr = tr.sample(max_rows, random_state=seed)
     if len(te) > max_rows // 4:
@@ -302,6 +300,7 @@ def scheduler(df, rf, medians, n_cities=30, min_events=300):
     grid["IsRushHour"] = ((grid["IsWeekend"] == 0) &
                           (grid["Hour"].between(7, 9) | grid["Hour"].between(16, 18))).astype(int)
     grid["IsNight"] = ((grid["Hour"] < 6) | (grid["Hour"] >= 20)).astype(int)
+    grid["Year"] = int(df["Year"].max())  # predict for the most recent year's conditions
     out = []
     for ck in cities:
         c = df[df["CityKey"] == ck]

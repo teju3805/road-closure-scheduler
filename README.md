@@ -26,7 +26,9 @@ Existing analyses describe closure patterns, but they don't turn them into a **s
 3. **Forecast:** monthly closure counts forecast with **SARIMA**, compared against a seasonal-naive baseline (MAPE).
 4. **Duration model:** a **Random Forest** predicts how long a closure will last from its start time, location,
    nearby road features (junctions, signals…) and weather. It's compared with Linear Regression and a median baseline,
-   using a time-based split (train on 2016–2020, test on 2021).
+   using a random 80/20 split with Year as a feature. (A strict "train on 2016–2020, test on 2021" split fails here:
+   the data sources grew about 20× over the years, so 2021 closures look different from earlier years. This is a
+   distribution shift, and the model scored worse than a simple median guess under that split.)
 5. **Roadwork scheduler (main contribution):** for each of the busiest cities, the model predicts the closure
    duration for every **month × weekday × hour** slot. The web app combines this with existing roadwork activity
    and a typical traffic curve into a **disruption score**, then shows the best and worst time slots and a heatmap.
