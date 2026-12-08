@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RoadWise: Road Closure Analytics &amp; Roadwork Scheduler</title>
+  <meta name="description" content="Spatio-temporal analysis of US road closures (2016-2021) with an ML-based low-disruption roadwork scheduler.">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="hero">
+    <div class="wrap">
+      <div class="brand">RoadWise</div>
+      <h1>When is the best time to close a road?</h1>
+      <p class="lead">Spatio-temporal analysis of US road construction &amp; closure events (2016–2021), plus a machine-learning
+        scheduler that recommends the lowest-disruption time slots for new roadwork in a city.</p>
+      <nav class="tabs">
+        <a href="#scheduler">Scheduler</a>
+        <a href="#when">When</a>
+        <a href="#where">Where</a>
+        <a href="#forecast">Forecast</a>
+        <a href="#model">Model</a>
+        <a href="#about">About</a>
+      </nav>
+    </div>
+  </header>
+
+  <div id="test-banner" class="banner" hidden>
+    Showing <b>FAKE test data</b>. Run <code>pipeline/build.py</code> on the real Kaggle CSV before the demo.
+  </div>
+
+  <main class="wrap">
+    <section class="kpis" id="kpis"></section>
+
+    <!-- ===================== SCHEDULER ===================== -->
+    <section id="scheduler" class="card">
+      <div class="section-head">
+        <h2>Roadwork scheduler</h2>
+        <p>Pick a city and month. The Random Forest model predicts how long a closure would last if it started in each
+          of the 168 weekday-hour slots; the score also considers existing roadwork activity and typical traffic.
+          <b>Lower score = less disruption.</b></p>
+      </div>
+      <div class="controls">
+        <label>City <select id="city"></select></label>
+        <label>Month <select id="month"></select></label>
+        <label>Duration weight <input type="range" id="wD" min="0" max="10" value="4"><span id="wDv"></span></label>
+        <label>Existing activity weight <input type="range" id="wA" min="0" max="10" value="2"><span id="wAv"></span></label>
+        <label>Traffic weight <input type="range" id="wT" min="0" max="10" value="4"><span id="wTv"></span></label>
+      </div>
+      <div class="recs">
+        <div>
+          <h3 class="good">Best time slots</h3>
+          <ol id="best" class="slots"></ol>
+        </div>
+        <div>
+          <h3 class="bad">Avoid these slots</h3>
+          <ol id="worst" class="slots"></ol>
+        </div>
+      </div>
+      <h3>Disruption score by weekday and start hour</h3>
+      <div class="heat-wrap"><div id="heat" class="heat"></div></div>
+      <div class="legend"><span>Low disruption</span><div class="legend-bar"></div><span>High disruption</span></div>
+      <div id="cell-info" class="cell-info">Hover a cell to see why it scored that way.</div>
+      <p class="note">Score = duration weight × (predicted closure length, scaled 0–1 within this city and month)
+        + activity weight × (share of historical closures that start in that slot)
+        + traffic weight × (typical urban traffic level for that hour). The traffic curve is a standard assumption,
+        not learned from this dataset.</p>
+    </section>
+
+    <!-- ===================== WHEN ===================== -->
+    <section id="when" class="card">
+      <div class="section-head">
+        <h2>When do closures happen?</h2>
+        <p id="when-insight"></p>
+      </div>
+      <div class="grid2">
+        <div class="chart"><canvas id="cHour"></canvas></div>
+        <div class="chart"><canvas id="cDow"></canvas></div>
+        <div class="chart"><canvas id="cMonth"></canvas></div>
+        <div class="chart"><canvas id="cYear"></canvas></div>
+      </div>
+    </section>
+
+    <!-- ===================== WHERE ===================== -->
+    <section id="where" class="card">
+      <div class="section-head">
+        <h2>Where are the hotspots?</h2>
+        <p id="where-insight"></p>
+      </div>
+      <div id="map"></div>
+      <div class="grid2">
+        <div class="chart"><canvas id="cStates"></canvas></div>
+        <div class="chart"><canvas id="cCities"></canvas></div>
+      </div>
+    </section>
+
+    <!-- ===================== FORECAST ===================== -->
+    <section id="forecast" class="card">
+      <div class="section-head">
+        <h2>Monthly forecast</h2>
+        <p id="fc-insight"></p>
+      </div>
+      <div class="chart tall"><canvas id="cForecast"></canvas></div>
+      <table class="tbl" id="fcTable"></table>
+    </section>
+
+    <!-- ===================== MODEL ===================== -->
+    <section id="model" class="card">
+      <div class="section-head">
+        <h2>Closure-duration model</h2>
+        <p id="model-insight"></p>
+      </div>
+      <div class="grid2">
+        <table class="tbl" id="modelTable"></table>
+        <div class="chart tall"><canvas id="cImp"></canvas></div>
+      </div>
+    </section>
+
+    <!-- ===================== ABOUT ===================== -->
+    <section id="about" class="card">
+      <h2>About this project</h2>
+      <div class="grid2 about">
+        <div>
+          <h3>Pipeline</h3>
+          <ol>
+            <li>Load and clean the Kaggle closures dataset (5 min – 30 day closures kept).</li>
+            <li>Feature engineering: hour, weekday, month, rush hour, night, location, city activity, nearby road features, weather.</li>
+            <li>Exploratory analysis of time patterns and durations.</li>
+            <li>Hotspot detection on a lat/lng grid (z-score of closure density).</li>
+            <li>Monthly forecasting: SARIMA vs. seasonal-naive baseline, evaluated with MAPE.</li>
+            <li>Closure-duration prediction: Random Forest vs. Linear Regression vs. median baseline (time-based split).</li>
+            <li>Scheduler: Random Forest predictions for every month × weekday × hour slot in the busiest cities.</li>
+          </ol>
+        </div>
+        <div>
+          <h3>Tech</h3>
+          <p>Python, pandas, NumPy, scikit-learn, statsmodels, Matplotlib · HTML, CSS, JavaScript, Chart.js, Leaflet · Vercel.</p>
+          <h3>Data</h3>
+          <p id="source"></p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap foot" id="foot"></footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
