@@ -1,0 +1,12 @@
+# the Kaggle dataset is several GB: never upload it to GitHub
+data/*.csv
+data/*.zip
+
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+venv/
+.env
+.DS_Store
+.vercel
