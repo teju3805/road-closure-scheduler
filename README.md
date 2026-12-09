@@ -6,7 +6,7 @@ This project analyses millions of US road construction and closure events (2016â
 **when** and **where** closures happen and **how long** they last. It then uses machine learning to
 **recommend the time slots that cause the least disruption** when a city plans new roadwork.
 
-**Live demo:** _add your Vercel link here_
+**Live demo:** https://road-closure-scheduler-web.vercel.app
 
 <!-- After deploying, save a screenshot of the scheduler as figures/screenshot_scheduler.png and uncomment:
 ![Scheduler](figures/screenshot_scheduler.png) -->

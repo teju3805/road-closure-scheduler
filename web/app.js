@@ -354,8 +354,9 @@ function renderHotspots() {
 
   const map = L.map("map", { scrollWheelZoom: false, zoomControl: true, attributionControl: true }).setView([38, -96], 4);
   charts.map = map;
-  L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/">CARTO</a>',
+  // Esri light-gray basemap: free, no API key needed
+  L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
+    attribution: "Tiles &copy; Esri, HERE, Garmin, &copy; OpenStreetMap contributors",
     maxZoom: 12,
   }).addTo(map);
   const max = Math.max(...hot.cells.map((c) => c.count));
@@ -415,7 +416,8 @@ function renderForecast() {
   charts.forecast = new Chart($("cForecast"), {
     type: "line", data: { labels, datasets: ds },
     options: { maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
-      plugins: { legend: { position: "top", align: "start", labels: { filter: (i) => !i.text.startsWith("_") } },
+      plugins: { legend: { position: "top", align: "start",
+        labels: { usePointStyle: true, pointStyle: "line", boxWidth: 22, filter: (i) => !i.text.startsWith("_") } },
         tooltip: { filter: (i) => !i.dataset.label.startsWith("_") && i.raw !== null,
           callbacks: { label: (it) => ` ${it.dataset.label}: ${fmt(Math.round(it.raw))}` } } },
       scales: { x: { ...axisX(), ticks: { maxTicksLimit: 8, maxRotation: 0 } }, y: axisY() } },
