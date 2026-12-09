@@ -1,95 +1,209 @@
 // RoadWise front-end. All numbers come from web/data/*.json, produced by pipeline/build.py.
-const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const BLUE = "#1f5fa8", ORANGE = "#d9822b", GREY = "#9aa7b4";
+"use strict";
 
-// Typical urban traffic level by hour (0-1). This is a standard assumption,
-// not learned from the closures dataset.
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const DAYS_LONG = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August",
+  "September", "October", "November", "December"];
+const DEFAULT_W = { wD: 4, wA: 2, wT: 4 };
+const C = { ink: "#1a1d21", ink2: "#5f6670", ink3: "#8a919b", line: "#eef0f3", blue: "#257de0", orange: "#f47230", grey: "#a3a9b1" };
+// Disruption scale: one hue (work-zone orange), light -> dark.
+const RAMP = ["#fff4e8", "#fdd7b0", "#f9a868", "#ee7a2c", "#c9540f", "#8f3a08"];
+
+// Typical urban traffic level by hour (0-1). A standard assumption, not learned from this dataset.
 const TRAFFIC_WEEKDAY = [.10, .06, .05, .05, .08, .20, .50, .85, 1.0, .75, .60, .60,
                          .65, .62, .65, .75, .90, 1.0, .85, .60, .45, .35, .25, .15];
 const TRAFFIC_WEEKEND = [.12, .08, .06, .05, .05, .08, .15, .25, .40, .55, .65, .70,
                          .72, .70, .68, .65, .62, .58, .50, .42, .35, .28, .22, .15];
 
+const FEATURE_NAMES = {
+  Year: "Year", Hour: "Start hour", DayOfWeek: "Day of week", Month: "Month", IsWeekend: "Weekend",
+  IsRushHour: "Rush-hour start", IsNight: "Night start", Start_Lat: "Latitude", Start_Lng: "Longitude",
+  StateCode: "State", CityActivity: "City roadwork activity", POI_Count: "Nearby road features",
+  Junction: "Near a junction", Traffic_Signal: "Near a traffic signal", "Temperature(F)": "Temperature",
+  "Humidity(%)": "Humidity", "Visibility(mi)": "Visibility", "Wind_Speed(mph)": "Wind speed", HasPrecip: "Rain or snow",
+};
+
+const STATES = { AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado",
+  CT: "Connecticut", DE: "Delaware", DC: "District of Columbia", FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho",
+  IL: "Illinois", IN: "Indiana", IA: "Iowa", KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland",
+  MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", MS: "Mississippi", MO: "Missouri", MT: "Montana", NE: "Nebraska",
+  NV: "Nevada", NH: "New Hampshire", NJ: "New Jersey", NM: "New Mexico", NY: "New York", NC: "North Carolina",
+  ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania", RI: "Rhode Island",
+  SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah", VT: "Vermont", VA: "Virginia",
+  WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming" };
+const stateName = (s) => STATES[s] || s;
+const monthYear = (iso) => `${MONTHS[+iso.slice(5, 7) - 1]} ${iso.slice(0, 4)}`;
+
 const $ = (id) => document.getElementById(id);
 const fmt = (n) => Number(n).toLocaleString("en-US");
+const compact = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
 const hh = (h) => `${String(h).padStart(2, "0")}:00`;
 const hrs = (m) => (m / 60 >= 48 ? `${(m / 1440).toFixed(1)} days` : `${(m / 60).toFixed(1)} h`);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const facts = (el, items) => { el.innerHTML = items.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join(""); };
 
-Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
-Chart.defaults.color = "#5c6b7a";
-Chart.defaults.plugins.legend.labels.boxWidth = 12;
+let DATA = null;
+const rendered = new Set();
+const charts = {};
 
-async function load(name) {
-  const r = await fetch(`data/${name}`);
-  if (!r.ok) throw new Error(`Could not load data/${name}`);
+// ------------------------------------------------------------------ boot
+function toast(msg) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.remove("show"), 1800);
+}
+
+async function loadJSON(name) {
+  const r = await fetch(`data/${name}`, { cache: "no-cache" });
+  if (!r.ok) throw new Error(`data/${name} returned ${r.status}`);
   return r.json();
 }
 
-Promise.all([load("summary.json"), load("hotspots.json"), load("scheduler.json")])
-  .then(([summary, hot, sched]) => {
-    if (summary.is_test_data) $("test-banner").hidden = false;
-    renderKpis(summary);
-    initScheduler(sched);
-    renderWhen(summary.eda);
-    renderWhere(summary, hot);
-    renderForecast(summary.forecast);
-    renderModel(summary.model);
-    $("source").textContent = `${summary.data_source}. States included: ${
-      Array.isArray(summary.states_filter) ? summary.states_filter.join(", ") : "all"}.`;
-    $("foot").textContent = `Data generated ${summary.generated} · ${fmt(summary.overview.clean_rows)} cleaned closure records.`;
-  })
-  .catch((e) => {
-    document.querySelector("main").innerHTML =
-      `<div class="card"><h2>Data not found</h2><p>${e.message}. Run <code>python pipeline/build.py --input ...</code> first,
-      and open this page through a web server (e.g. <code>python -m http.server</code> inside the web folder), not by double-clicking.</p></div>`;
-  });
-
-// ---------------------------------------------------------------- KPIs
-function renderKpis(s) {
-  const o = s.overview, fc = s.forecast, m = s.model.results["Random Forest"];
-  const items = [
-    [fmt(o.clean_rows), "closure records analysed"],
-    [o.states, "states"],
-    [fmt(o.cities), "cities"],
-    [`${o.date_from.slice(0, 4)}–${o.date_to.slice(0, 4)}`, "time span"],
-    [`${o.median_duration_hrs} h`, "median closure length"],
-    [`${fc.models[fc.best].mape}%`, `forecast error (${fc.best.split("(")[0].trim()})`],
-  ];
-  $("kpis").innerHTML = items.map(([v, l]) => `<div class="kpi"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("");
+async function boot() {
+  $("stateLoading").hidden = false;
+  $("stateError").hidden = true;
+  try {
+    if (typeof Chart === "undefined" || typeof L === "undefined") {
+      throw new Error("The chart or map library didn't load. Check your internet connection");
+    }
+    const [summary, hot, sched] = await Promise.all(
+      [loadJSON("summary.json"), loadJSON("hotspots.json"), loadJSON("scheduler.json")]);
+    DATA = { summary, hot, sched };
+  } catch (e) {
+    $("stateLoading").hidden = true;
+    $("stateError").hidden = false;
+    $("errorText").textContent = `${e.message}. If you opened index.html directly, serve the folder instead: ` +
+      "run python -m http.server inside web/ and open http://localhost:8000.";
+    return;
+  }
+  $("stateLoading").hidden = true;
+  $("testNotice").hidden = !DATA.summary.is_test_data;
+  setupChartDefaults();
+  setupAbout();
+  route();
 }
 
-// ---------------------------------------------------------------- scheduler
-function initScheduler(sched) {
-  const cities = sched.cities;
-  $("city").innerHTML = cities.map((c, i) => `<option value="${i}">${c.key} (${fmt(c.n)} closures)</option>`).join("");
-  const now = new Date().getMonth();
-  $("month").innerHTML = MONTHS.map((m, i) => `<option value="${i}" ${i === now ? "selected" : ""}>${m}</option>`).join("");
+$("retry").addEventListener("click", boot);
+window.addEventListener("hashchange", route);
+document.addEventListener("DOMContentLoaded", boot);
 
-  // heatmap skeleton
+// ------------------------------------------------------------------ routing (tabs)
+const VIEWS = ["scheduler", "patterns", "hotspots", "forecast", "model"];
+const RENDER = { scheduler: renderScheduler, patterns: renderPatterns, hotspots: renderHotspots,
+                 forecast: renderForecast, model: renderModel };
+
+function route() {
+  if (!DATA) return;
+  const name = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "scheduler";
+  VIEWS.forEach((v) => { $(`view-${v}`).hidden = v !== name; });
+  document.querySelectorAll(".tabs a").forEach((a) => {
+    if (a.dataset.tab === name) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  });
+  const titles = { scheduler: "Scheduler", patterns: "Patterns", hotspots: "Hotspots", forecast: "Forecast", model: "Model" };
+  document.title = `${titles[name]} · RoadWise`;
+  if (!rendered.has(name)) { RENDER[name](); rendered.add(name); }
+  if (name === "hotspots" && charts.map) setTimeout(() => charts.map.invalidateSize(), 0);
+}
+
+// ------------------------------------------------------------------ about dialog
+function setupAbout() {
+  const s = DATA.summary, o = s.overview;
+  facts($("aboutStats"), [
+    ["Closures analysed", fmt(o.clean_rows)],
+    ["Raw records", fmt(o.raw_rows)],
+    ["Period", `${monthYear(o.date_from)} to ${monthYear(o.date_to)}`],
+    ["Coverage", `${o.states} states, ${fmt(o.cities)} cities`],
+    ["Median closure length", `${o.median_duration_hrs} h`],
+    ["Results generated", s.generated],
+  ]);
+  $("aboutSource").innerHTML = s.is_test_data
+    ? "Sample data for testing only."
+    : `<a href="https://www.kaggle.com/datasets/sobhanmoosavi/us-road-construction-and-closures" target="_blank" rel="noopener">US Road Construction and Closures (2016–2021)</a>, Kaggle. ` +
+      `States included: ${Array.isArray(s.states_filter) ? s.states_filter.join(", ") : "all"}.`;
+  const dlg = $("about");
+  $("openAbout").onclick = () => dlg.showModal();
+  $("closeAbout").onclick = () => dlg.close();
+  dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+}
+
+// ------------------------------------------------------------------ scheduler
+let SCHED = { last: null, sel: null };
+
+function renderScheduler() {
+  const cities = DATA.sched.cities || [];
+  if (!cities.length) {
+    $("schedEmpty").hidden = false;
+    ["rec", "heat"].forEach((id) => ($(id).hidden = true));
+    return;
+  }
+  $("city").innerHTML = cities.map((c, i) => `<option value="${i}">${esc(c.key)}</option>`).join("");
+  $("month").innerHTML = MONTHS_LONG.map((m, i) => `<option value="${i}">${m}</option>`).join("");
+  $("month").value = String(new Date().getMonth());
+
+  buildHeat();
+  PHONE.addEventListener("change", () => { buildHeat(); updateScheduler(); });
+
+  ["city", "month", "wD", "wA", "wT"].forEach((id) => $(id).addEventListener("input", updateScheduler));
+  $("toggleWeights").onclick = () => {
+    const open = $("weights").hidden;
+    $("weights").hidden = !open;
+    $("toggleWeights").setAttribute("aria-expanded", String(open));
+  };
+  $("resetWeights").onclick = () => {
+    Object.entries(DEFAULT_W).forEach(([k, v]) => ($(k).value = v));
+    updateScheduler();
+    toast("Weights reset");
+  };
+  $("copyRec").onclick = copyRecommendation;
+
   const heat = $("heat");
-  let html = `<div></div>` + Array.from({ length: 24 }, (_, h) => `<div class="hd">${h}</div>`).join("");
-  for (let d = 0; d < 7; d++) {
-    html += `<div class="rl">${DAYS[d]}</div>`;
-    for (let h = 0; h < 24; h++) html += `<div class="c" data-s="${d * 24 + h}"></div>`;
+  heat.addEventListener("mouseover", (e) => { if (e.target.dataset.s) showCell(+e.target.dataset.s); });
+  heat.addEventListener("click", (e) => { if (e.target.dataset.s) selectCell(+e.target.dataset.s); });
+  heat.addEventListener("keydown", (e) => {
+    // move within the grid as drawn: days are rows on desktop, columns on phones
+    const v = PHONE.matches;
+    const dDay = { ArrowDown: v ? 0 : 1, ArrowUp: v ? 0 : -1, ArrowRight: v ? 1 : 0, ArrowLeft: v ? -1 : 0 }[e.key];
+    const dHour = { ArrowDown: v ? 1 : 0, ArrowUp: v ? -1 : 0, ArrowRight: v ? 0 : 1, ArrowLeft: v ? 0 : -1 }[e.key];
+    if (dDay === undefined) return;
+    e.preventDefault();
+    const cur = SCHED.sel ?? SCHED.last.best[0].i;
+    const d = Math.min(6, Math.max(0, Math.floor(cur / 24) + dDay));
+    const h = Math.min(23, Math.max(0, (cur % 24) + dHour));
+    selectCell(d * 24 + h);
+  });
+  heat.addEventListener("focus", () => { if (SCHED.sel === null && SCHED.last) selectCell(SCHED.last.best[0].i); });
+
+  updateScheduler();
+}
+
+const PHONE = window.matchMedia("(max-width: 720px)");
+
+// Desktop: 7 day rows x 24 hour columns. Phones: 24 hour rows x 7 day columns (no sideways scrolling).
+function buildHeat() {
+  const heat = $("heat"), v = PHONE.matches;
+  heat.classList.toggle("vertical", v);
+  const cell = (d, h) => `<div class="c" role="gridcell" data-s="${d * 24 + h}"></div>`;
+  let html = "<div></div>";
+  if (!v) {
+    html += Array.from({ length: 24 }, (_, h) => `<div class="hh" aria-hidden="true">${h % 3 === 0 ? h : ""}</div>`).join("");
+    for (let d = 0; d < 7; d++) {
+      html += `<div class="dl" aria-hidden="true">${DAYS[d]}</div>`;
+      for (let h = 0; h < 24; h++) html += cell(d, h);
+    }
+  } else {
+    html += DAYS.map((d) => `<div class="dl" aria-hidden="true">${d}</div>`).join("");
+    for (let h = 0; h < 24; h++) {
+      html += `<div class="hh" aria-hidden="true">${hh(h)}</div>`;
+      for (let d = 0; d < 7; d++) html += cell(d, h);
+    }
   }
   heat.innerHTML = html;
-
-  let last = null;
-  const update = () => {
-    ["wD", "wA", "wT"].forEach((k) => ($(k + "v").textContent = $(k).value));
-    last = scoreCity(cities[+$("city").value], +$("month").value,
-      { d: +$("wD").value, a: +$("wA").value, t: +$("wT").value });
-    paint(last);
-  };
-  ["city", "month", "wD", "wA", "wT"].forEach((id) => $(id).addEventListener("input", update));
-  heat.addEventListener("mouseover", (e) => {
-    const s = e.target.dataset.s;
-    if (s === undefined || !last) return;
-    const x = last.slots[+s];
-    $("cell-info").innerHTML = `<b>${DAYS[x.d]} ${hh(x.h)}</b> · score <b>${x.score.toFixed(2)}</b> ·
-      predicted closure ${hrs(x.pred)} · existing activity ${x.act}% of peak · typical traffic ${Math.round(x.traffic * 100)}%`;
-  });
-  update();
+  if (SCHED.sel !== null) document.querySelector(`#heat .c[data-s="${SCHED.sel}"]`).classList.add("sel");
 }
 
 function scoreCity(city, month, w) {
@@ -105,69 +219,141 @@ function scoreCity(city, month, w) {
     return { i, d, h, pred: p, act, traffic, score };
   });
   const sorted = [...slots].sort((a, b) => a.score - b.score);
-  return { city, slots, best: sorted.slice(0, 3), worst: sorted.slice(-3).reverse() };
+  return { city, month, slots, best: sorted.slice(0, 3), worst: sorted.slice(-3).reverse() };
 }
 
-function color(t) { // 0 green -> 0.5 yellow -> 1 red
-  const a = [26, 152, 80], b = [254, 224, 139], c = [215, 48, 39];
-  const [x, y, k] = t < 0.5 ? [a, b, t / 0.5] : [b, c, (t - 0.5) / 0.5];
-  return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * k)).join(",")})`;
+function rampColor(t) {
+  const x = Math.max(0, Math.min(1, t)) * (RAMP.length - 1);
+  const i = Math.min(RAMP.length - 2, Math.floor(x)), k = x - i;
+  const a = RAMP[i].match(/\w\w/g).map((v) => parseInt(v, 16));
+  const b = RAMP[i + 1].match(/\w\w/g).map((v) => parseInt(v, 16));
+  return `rgb(${a.map((v, j) => Math.round(v + (b[j] - v) * k)).join(",")})`;
 }
 
-function paint(r) {
+function updateScheduler() {
+  ["wD", "wA", "wT"].forEach((k) => ($(`${k}v`).textContent = $(k).value));
+  const city = DATA.sched.cities[+$("city").value];
+  const r = scoreCity(city, +$("month").value, { d: +$("wD").value, a: +$("wA").value, t: +$("wT").value });
+  SCHED.last = r;
   const s = r.slots.map((x) => x.score), lo = Math.min(...s), hi = Math.max(...s);
-  const best = new Set(r.best.map((x) => x.i));
+  r.norm = (x) => (hi > lo ? (x.score - lo) / (hi - lo) : 0);
+  const rank = new Map(r.best.map((x, k) => [x.i, k + 1]));
+
   document.querySelectorAll("#heat .c").forEach((el) => {
     const x = r.slots[+el.dataset.s];
-    el.style.background = color(hi > lo ? (x.score - lo) / (hi - lo) : 0);
-    el.classList.toggle("best", best.has(x.i));
-    el.title = `${DAYS[x.d]} ${hh(x.h)}: score ${x.score.toFixed(2)}`;
+    const t = r.norm(x);
+    el.style.background = rampColor(t);
+    el.style.color = t > 0.55 ? "#fff" : C.ink;
+    el.classList.toggle("top", rank.has(x.i));
+    el.textContent = rank.get(x.i) || "";
+    el.setAttribute("aria-label", `${DAYS_LONG[x.d]} ${hh(x.h)}, disruption ${Math.round(t * 100)} of 100`);
   });
-  const li = (x) => `<li><div><b>${DAYS[x.d]} ${hh(x.h)}</b>
-      <small>predicted closure ${hrs(x.pred)} · activity ${x.act}% · traffic ${Math.round(x.traffic * 100)}%</small></div>
-      <span class="score">${x.score.toFixed(2)}</span></li>`;
-  $("best").innerHTML = r.best.map(li).join("");
-  $("worst").innerHTML = r.worst.map(li).join("");
+
+  const b = r.best[0];
+  $("bestSlot").textContent = `${DAYS[b.d]} ${hh(b.h)}`;
+  $("bestMeta").textContent = `Est. closure ${hrs(b.pred)}, traffic ${trafficWord(b.traffic)}`;
+  const chip = (x) => `<li><i style="background:${rampColor(r.norm(x))}"></i>${DAYS[x.d]} ${hh(x.h)}</li>`;
+  $("alsoGood").innerHTML = r.best.slice(1).map(chip).join("");
+  $("avoid").innerHTML = r.worst.map(chip).join("");
+  if (SCHED.sel !== null) showCell(SCHED.sel); else $("cellDetail").textContent = "Hover or tap a cell to see why.";
 }
 
-// ---------------------------------------------------------------- charts
-function barLine(id, title, d, lineLabel = "Median duration (h)") {
-  return new Chart($(id), {
-    data: {
-      labels: d.labels,
-      datasets: [
-        { type: "bar", label: "Closures", data: d.count, backgroundColor: BLUE, yAxisID: "y", order: 2 },
-        ...(d.median_hrs ? [{ type: "line", label: lineLabel, data: d.median_hrs, borderColor: ORANGE,
-          backgroundColor: ORANGE, yAxisID: "y1", tension: .3, pointRadius: 2, order: 1 }] : []),
-      ],
-    },
-    options: {
-      maintainAspectRatio: false,
-      plugins: { title: { display: true, text: title, align: "start", font: { size: 14, weight: "600" } } },
-      scales: {
-        y: { beginAtZero: true, title: { display: true, text: "Closures" }, grid: { color: "#eef1f4" } },
-        ...(d.median_hrs ? { y1: { position: "right", beginAtZero: true, grid: { display: false },
-          title: { display: true, text: "Hours" } } } : {}),
-        x: { grid: { display: false } },
-      },
-    },
+function trafficWord(t) { return t < 0.3 ? "low" : t < 0.7 ? "moderate" : "heavy"; }
+
+function showCell(i) {
+  const r = SCHED.last, x = r.slots[i];
+  $("cellDetail").innerHTML = `<b>${DAYS_LONG[x.d]} ${hh(x.h)}</b>: disruption ${Math.round(r.norm(x) * 100)}/100. ` +
+    `Est. closure ${hrs(x.pred)}, existing roadwork ${x.act}% of peak, traffic ${trafficWord(x.traffic)}.`;
+}
+
+function selectCell(i) {
+  document.querySelectorAll("#heat .c.sel").forEach((el) => el.classList.remove("sel"));
+  document.querySelector(`#heat .c[data-s="${i}"]`).classList.add("sel");
+  SCHED.sel = i;
+  showCell(i);
+}
+
+async function copyRecommendation() {
+  const r = SCHED.last, f = (x) => `${DAYS[x.d]} ${hh(x.h)}`;
+  const text = `Best time to start roadwork in ${r.city.key} (${MONTHS_LONG[r.month]}): ${f(r.best[0])}. ` +
+    `Also good: ${r.best.slice(1).map(f).join(", ")}. Avoid: ${r.worst.map(f).join(", ")}.`;
+  try { await navigator.clipboard.writeText(text); toast("Copied"); }
+  catch { toast("Couldn't copy. Select the text instead."); }
+}
+
+// ------------------------------------------------------------------ charts (shared)
+function setupChartDefaults() {
+  Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
+  Chart.defaults.font.size = 12;
+  Chart.defaults.color = C.ink2;
+  Chart.defaults.animation = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? false : { duration: 250 };
+  Chart.defaults.plugins.legend.labels.boxWidth = 10;
+  Chart.defaults.plugins.legend.labels.boxHeight = 10;
+  Object.assign(Chart.defaults.plugins.tooltip, {
+    backgroundColor: "#fff", titleColor: C.ink, bodyColor: C.ink, borderColor: "#e2e5e9", borderWidth: 1,
+    padding: 10, cornerRadius: 6, displayColors: true, boxPadding: 4, titleFont: { weight: "600" },
   });
 }
 
-function renderWhen(e) {
-  barLine("cHour", "By start hour", e.by_hour);
-  barLine("cDow", "By weekday", e.by_weekday);
-  barLine("cMonth", "By month", e.by_month);
-  barLine("cYear", "By year", e.by_year);
-  const peakH = e.by_hour.labels[e.by_hour.count.indexOf(Math.max(...e.by_hour.count))];
-  const peakM = e.by_month.labels[e.by_month.count.indexOf(Math.max(...e.by_month.count))];
-  $("when-insight").innerHTML = `Most closures start around <b>${peakH}</b> and in <b>${peakM}</b>.
-    Weekday rush-hour closures have a median length of <b>${e.median_hrs_rush_weekday} h</b>, versus
-    <b>${e.median_hrs_other_weekday} h</b> at other weekday times and <b>${e.median_hrs_weekend} h</b> on weekends.`;
+const axisY = (title) => ({ beginAtZero: true, border: { display: false }, grid: { color: C.line },
+  ticks: { maxTicksLimit: 5, callback: (v) => compact(v) }, title: { display: !!title, text: title } });
+const axisX = () => ({ grid: { display: false }, border: { color: "#e2e5e9" }, ticks: { autoSkip: true, maxRotation: 0 } });
+
+// ------------------------------------------------------------------ patterns
+function renderPatterns() {
+  const e = DATA.summary.eda;
+  const peak = (d) => d.labels[d.count.indexOf(Math.max(...d.count))];
+  facts($("patternFacts"), [
+    ["Busiest start hour", peak(e.by_hour)],
+    ["Busiest day", DAYS_LONG[DAYS.indexOf(peak(e.by_weekday))] || peak(e.by_weekday)],
+    ["Busiest month", MONTHS_LONG[MONTHS.indexOf(peak(e.by_month))] || peak(e.by_month)],
+    ["Median length, weekday rush hour", `${e.median_hrs_rush_weekday} h`],
+    ["Median length, weekend", `${e.median_hrs_weekend} h`],
+  ]);
+  const sets = { cHour: e.by_hour, cDow: e.by_weekday, cMonth: e.by_month, cYear: e.by_year };
+  Object.entries(sets).forEach(([id, d]) => {
+    charts[id] = new Chart($(id), {
+      type: "bar",
+      data: { labels: id === "cHour" ? d.labels.map((l) => l.slice(0, 2)) : d.labels,
+              datasets: [{ label: "Closures", data: d.count, backgroundColor: C.blue, borderRadius: { topLeft: 4, topRight: 4 },
+                           borderSkipped: "bottom", barPercentage: 0.75, categoryPercentage: 0.9 }] },
+      options: { maintainAspectRatio: false, plugins: { legend: { display: false },
+        tooltip: { callbacks: { title: (it) => (id === "cHour" ? `${it[0].label}:00` : it[0].label),
+          label: (it) => (charts[id]._metric === "median_hrs" ? ` ${it.raw} h median` : ` ${fmt(it.raw)} closures`) } } },
+        scales: { x: axisX(), y: axisY() } },
+    });
+    charts[id]._metric = "count";
+    charts[id].canvas.setAttribute("role", "img");
+    charts[id].canvas.setAttribute("aria-label", `Closures by ${id.slice(1).toLowerCase()}`);
+  });
+
+  document.querySelectorAll("#view-patterns .seg button").forEach((btn) => {
+    btn.onclick = () => {
+      const m = btn.dataset.metric;
+      document.querySelectorAll("#view-patterns .seg button").forEach((b) => b.setAttribute("aria-checked", String(b === btn)));
+      Object.entries(sets).forEach(([id, d]) => {
+        const ch = charts[id];
+        ch._metric = m;
+        ch.data.datasets[0].data = d[m] || d.count;
+        ch.data.datasets[0].label = m === "count" ? "Closures" : "Median length (h)";
+        ch.options.scales.y.ticks.callback = m === "count" ? (v) => compact(v) : (v) => `${v} h`;
+        ch.update();
+      });
+    };
+  });
 }
 
-function renderWhere(s, hot) {
-  const map = L.map("map", { scrollWheelZoom: false }).setView([38, -96], 4);
+// ------------------------------------------------------------------ hotspots
+function renderHotspots() {
+  const s = DATA.summary, hot = DATA.hot, e = s.eda;
+  facts($("hotFacts"), [
+    ["Hotspot areas", `${fmt(s.hotspots.n_hotspots)} of ${fmt(s.hotspots.n_cells)}`],
+    ["Busiest state", stateName(e.top_states.labels[0])],
+    ["Busiest city", e.top_cities.labels[0]],
+  ]);
+
+  const map = L.map("map", { scrollWheelZoom: false, zoomControl: true, attributionControl: true }).setView([38, -96], 4);
+  charts.map = map;
   L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/">CARTO</a>',
     maxZoom: 12,
@@ -176,77 +362,101 @@ function renderWhere(s, hot) {
   const pts = [];
   hot.cells.forEach((c) => {
     pts.push([c.lat, c.lng]);
-    L.circleMarker([c.lat, c.lng], {
-      radius: 3 + 17 * Math.sqrt(c.count / max),
-      color: c.hot ? "#c0392b" : BLUE, fillColor: c.hot ? "#e74c3c" : BLUE,
-      fillOpacity: .45, weight: 1,
-    }).bindTooltip(`<b>${c.city}</b><br>${fmt(c.count)} closures<br>median ${c.median_hrs} h${c.hot ? "<br><b>Hotspot</b>" : ""}`)
+    const col = c.hot ? C.orange : C.blue;
+    L.circleMarker([c.lat, c.lng], { radius: 3 + 16 * Math.sqrt(c.count / max), color: "#fff", weight: 1,
+      fillColor: col, fillOpacity: 0.7 })
+      .bindTooltip(`<b>${esc(c.city)}</b><br>${fmt(c.count)} closures, median ${c.median_hrs} h${c.hot ? "<br>Hotspot" : ""}`)
       .addTo(map);
   });
-  if (pts.length) map.fitBounds(pts, { padding: [20, 20], maxZoom: 7 });
+  if (pts.length) map.fitBounds(pts, { padding: [24, 24], maxZoom: 7 });
 
-  const hb = (id, title, d) => new Chart($(id), {
-    type: "bar",
-    data: { labels: d.labels, datasets: [{ label: "Closures", data: d.count, backgroundColor: BLUE }] },
-    options: { indexAxis: "y", maintainAspectRatio: false, plugins: { legend: { display: false },
-      title: { display: true, text: title, align: "start", font: { size: 14, weight: "600" } } },
-      scales: { x: { grid: { color: "#eef1f4" } }, y: { grid: { display: false }, ticks: { autoSkip: false } } } },
+  const list = (d) => {
+    const top = Math.max(...d.count);
+    $("rankList").innerHTML = d.labels.slice(0, 10).map((l, i) =>
+      `<li><span class="name">${esc(l)}</span><span class="val">${fmt(d.count[i])}</span>` +
+      `<span class="track"><span class="fill" style="width:${(100 * d.count[i] / top).toFixed(1)}%"></span></span></li>`).join("");
+  };
+  list(e.top_cities);
+  document.querySelectorAll("#view-hotspots .seg button").forEach((btn) => {
+    btn.onclick = () => {
+      document.querySelectorAll("#view-hotspots .seg button").forEach((b) => b.setAttribute("aria-checked", String(b === btn)));
+      list(btn.dataset.rank === "states" ? { labels: e.top_states.labels.map(stateName), count: e.top_states.count } : e.top_cities);
+    };
   });
-  hb("cStates", "Top states", { labels: s.eda.top_states.labels.slice(0, 10), count: s.eda.top_states.count.slice(0, 10) });
-  hb("cCities", "Top cities", { labels: s.eda.top_cities.labels.slice(0, 10), count: s.eda.top_cities.count.slice(0, 10) });
-  $("where-insight").innerHTML = `The map groups closures into ${hot.cell_deg}° grid cells (top ${hot.cells.length} shown).
-    <b style="color:#c0392b">Red</b> cells are statistical hotspots (closure density z-score ≥ 1.96):
-    <b>${s.hotspots.n_hotspots}</b> of ${fmt(s.hotspots.n_cells)} cells. The busiest state is <b>${s.eda.top_states.labels[0]}</b>
-    and the busiest city is <b>${s.eda.top_cities.labels[0]}</b>.`;
 }
 
-function renderForecast(fc) {
+// ------------------------------------------------------------------ forecast
+function renderForecast() {
+  const fc = DATA.summary.forecast;
+  const best = fc.models[fc.best];
+  const nextTotal = fc.future ? fc.future.pred.reduce((a, b) => a + (b || 0), 0) : null;
+  facts($("fcFacts"), [
+    ["Best model", fc.best.split("(")[0].trim()],
+    ["Error on held-out year", `${best.mape}%`],
+    ...(nextTotal ? [["Projected next 12 months", compact(nextTotal)]] : []),
+  ]);
+
   const labels = [...fc.labels, ...(fc.future ? fc.future.labels : [])];
   const n = fc.labels.length, i0 = fc.labels.indexOf(fc.test_start);
   const pad = (arr, start) => labels.map((_, i) => (i >= start && i - start < arr.length ? arr[i - start] : null));
-  const colors = [GREY, "#8e44ad", "#16a085"];
-  const ds = [{ label: "Actual", data: pad(fc.actual, 0), borderColor: "#1b2430", pointRadius: 0, borderWidth: 2 }];
-  Object.entries(fc.models).forEach(([name, m], k) => ds.push({
-    label: `${name} (test)`, data: pad(m.test_pred, i0), borderColor: colors[k % 3], borderDash: [5, 4], pointRadius: 0,
-  }));
+  const sarima = Object.keys(fc.models).find((k) => k.startsWith("SARIMA"));
+  const ds = [{ label: "Actual", data: pad(fc.actual, 0), borderColor: C.blue, backgroundColor: C.blue, borderWidth: 2, pointRadius: 0 }];
+  if (sarima) ds.push({ label: "SARIMA", data: pad(fc.models[sarima].test_pred, i0), borderColor: C.orange,
+    backgroundColor: C.orange, borderWidth: 2, borderDash: [5, 4], pointRadius: 0 });
+  if (fc.models["Seasonal naive"]) ds.push({ label: "Same month last year", data: pad(fc.models["Seasonal naive"].test_pred, i0),
+    borderColor: C.grey, backgroundColor: C.grey, borderWidth: 2, borderDash: [2, 3], pointRadius: 0 });
   if (fc.future) {
-    ds.push({ label: "Next 12 months", data: pad(fc.future.pred, n), borderColor: ORANGE, pointRadius: 0, borderWidth: 2 });
+    ds.push({ label: "Forecast", data: pad(fc.future.pred, n), borderColor: C.orange, backgroundColor: C.orange, borderWidth: 2, pointRadius: 0 });
     if (fc.future.lo) {
-      ds.push({ label: "95% interval", data: pad(fc.future.hi, n), borderColor: "transparent",
-        backgroundColor: "rgba(217,130,43,.15)", fill: "+1", pointRadius: 0 });
+      ds.push({ label: "_hi", data: pad(fc.future.hi, n), borderColor: "transparent", backgroundColor: "rgba(244,114,48,.14)", fill: "+1", pointRadius: 0 });
       ds.push({ label: "_lo", data: pad(fc.future.lo, n), borderColor: "transparent", pointRadius: 0 });
     }
   }
-  new Chart($("cForecast"), {
+  charts.forecast = new Chart($("cForecast"), {
     type: "line", data: { labels, datasets: ds },
     options: { maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
-      plugins: { legend: { labels: { filter: (i) => i.text !== "_lo" } } },
-      scales: { y: { beginAtZero: true, title: { display: true, text: "Closures per month" }, grid: { color: "#eef1f4" } },
-        x: { grid: { display: false }, ticks: { maxTicksLimit: 14 } } } },
+      plugins: { legend: { position: "top", align: "start", labels: { filter: (i) => !i.text.startsWith("_") } },
+        tooltip: { filter: (i) => !i.dataset.label.startsWith("_") && i.raw !== null,
+          callbacks: { label: (it) => ` ${it.dataset.label}: ${fmt(Math.round(it.raw))}` } } },
+      scales: { x: { ...axisX(), ticks: { maxTicksLimit: 8, maxRotation: 0 } }, y: axisY() } },
   });
-  $("fcTable").innerHTML = `<tr><th>Model (tested on the last 12 months)</th><th>MAPE (lower is better)</th></tr>` +
-    Object.entries(fc.models).map(([k, v]) => `<tr class="${k === fc.best ? "win" : ""}"><td>${k}</td><td class="num">${v.mape}%</td></tr>`).join("");
-  $("fc-insight").innerHTML = `Closures are counted per month. Each model is trained on all months before
-    <b>${fc.test_start}</b> and tested on the following 12 months. Best model: <b>${fc.best}</b>
-    with ${fc.models[fc.best].mape}% average error.`;
+  charts.forecast.canvas.setAttribute("role", "img");
+  charts.forecast.canvas.setAttribute("aria-label", "Monthly closures, actual and forecast");
+
+  $("fcTable").innerHTML = `<thead><tr><th>Model, tested on ${fc.test_start.slice(0, 4)}</th><th class="num">Average error</th></tr></thead><tbody>` +
+    Object.entries(fc.models).sort((a, b) => a[1].mape - b[1].mape).map(([k, v]) =>
+      `<tr><td>${k === "Seasonal naive" ? "Same month last year (baseline)" : esc(k)}${k === fc.best ? '<span class="tag">Best</span>' : ""}</td>` +
+      `<td class="num">${v.mape}%</td></tr>`).join("") + "</tbody>";
 }
 
-function renderModel(m) {
-  const best = m.best;
-  $("modelTable").innerHTML = `<tr><th>Model</th><th>R² (log hours)</th><th>MAE (hours)</th><th>Median error (hours)</th></tr>` +
-    Object.entries(m.results).map(([k, v]) => `<tr class="${k === best ? "win" : ""}"><td>${k}</td>
-      <td class="num">${v.r2_log}</td><td class="num">${v.mae_hrs}</td><td class="num">${v.median_ae_hrs}</td></tr>`).join("");
-  new Chart($("cImp"), {
-    type: "bar",
-    data: { labels: m.importance.labels.slice(0, 12), datasets: [{ label: "Importance", data: m.importance.values.slice(0, 12), backgroundColor: BLUE }] },
-    options: { indexAxis: "y", maintainAspectRatio: false, plugins: { legend: { display: false },
-      title: { display: true, text: "What drives closure length (Random Forest)", align: "start", font: { size: 14, weight: "600" } } },
-      scales: { x: { grid: { color: "#eef1f4" } }, y: { grid: { display: false }, ticks: { autoSkip: false } } } },
-  });
-  const r = m.results[best];
-  $("model-insight").innerHTML = `Predicts how long a closure will last from its start time, location, nearby road features
-    and weather. Split: <b>${m.split}</b> (${fmt(m.n_train)} train / ${fmt(m.n_test)} test rows).
-    The Random Forest reaches R² = <b>${r.r2_log}</b> with a median error of <b>${r.median_ae_hrs} h</b>.
-    Closure length is noisy (it depends on the type of work, which the data doesn't record), so the model is
-    best used to <i>compare</i> time slots, which is exactly what the scheduler does.`;
+// ------------------------------------------------------------------ model
+function renderModel() {
+  const m = DATA.summary.model, best = m.results[m.best];
+  facts($("modelFacts"), [
+    ["Best model", m.best],
+    ["R²", best.r2_log],
+    ["Typical error", `${best.median_ae_hrs} h`],
+    ["Trained on", `${compact(m.n_train)} closures`],
+  ]);
+  const names = { "Median baseline": "Median (baseline)" };
+  $("modelTable").innerHTML = `<thead><tr><th>Model</th><th class="num">R²</th><th class="num">Typical error</th></tr></thead><tbody>` +
+    Object.entries(m.results).sort((a, b) => b[1].r2_log - a[1].r2_log).map(([k, v]) =>
+      `<tr><td>${esc(names[k] || k)}${k === m.best ? '<span class="tag">Best</span>' : ""}</td>` +
+      `<td class="num">${v.r2_log}</td><td class="num">${v.median_ae_hrs} h</td></tr>`).join("") + "</tbody>";
+  $("modelSplit").textContent = `Split: ${m.split}. ${fmt(m.n_train)} closures for training, ${fmt(m.n_test)} for testing. ` +
+    "R² is measured on log hours. Typical error is the median absolute error in hours. " +
+    "Closure length also depends on the type of work, which the data doesn't record, so the model is best used to compare time slots.";
+
+  const imp = m.importance;
+  const top = Math.max(...imp.values);
+  let showAll = false;
+  const draw = () => {
+    const k = showAll ? imp.labels.length : 8;
+    $("impList").innerHTML = imp.labels.slice(0, k).map((l, i) =>
+      `<li><span class="name">${esc(FEATURE_NAMES[l] || l)}</span><span class="val">${(imp.values[i] * 100).toFixed(1)}%</span>` +
+      `<span class="track"><span class="fill" style="width:${(100 * imp.values[i] / top).toFixed(1)}%"></span></span></li>`).join("");
+    $("impMore").textContent = showAll ? "Show top 8" : "Show all features";
+  };
+  $("impMore").onclick = () => { showAll = !showAll; draw(); };
+  draw();
 }

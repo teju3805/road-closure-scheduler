@@ -3,147 +3,238 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>RoadWise: Road Closure Analytics &amp; Roadwork Scheduler</title>
-  <meta name="description" content="Spatio-temporal analysis of US road closures (2016-2021) with an ML-based low-disruption roadwork scheduler.">
+  <title>RoadWise: plan roadwork for the least disruption</title>
+  <meta name="description" content="Find the best time to schedule roadwork in a US city, based on 5.6 million past road closures.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='6' y='6' width='20' height='20' rx='3' transform='rotate(45 16 16)' fill='%23F47230'/%3E%3Crect x='12' y='15' width='8' height='2.4' rx='1' fill='%231A1D21'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="hero">
-    <div class="wrap">
-      <div class="brand">RoadWise</div>
-      <h1>When is the best time to close a road?</h1>
-      <p class="lead">Spatio-temporal analysis of US road construction &amp; closure events (2016–2021), plus a machine-learning
-        scheduler that recommends the lowest-disruption time slots for new roadwork in a city.</p>
-      <nav class="tabs">
-        <a href="#scheduler">Scheduler</a>
-        <a href="#when">When</a>
-        <a href="#where">Where</a>
-        <a href="#forecast">Forecast</a>
-        <a href="#model">Model</a>
-        <a href="#about">About</a>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#scheduler" aria-label="RoadWise home">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+          <rect x="6" y="6" width="20" height="20" rx="3" transform="rotate(45 16 16)"/>
+          <rect class="brand-bar" x="12" y="15" width="8" height="2.4" rx="1"/>
+        </svg>
+        <span>RoadWise</span>
+      </a>
+      <nav class="tabs" aria-label="Sections">
+        <a href="#scheduler" data-tab="scheduler">Scheduler</a>
+        <a href="#patterns" data-tab="patterns">Patterns</a>
+        <a href="#hotspots" data-tab="hotspots">Hotspots</a>
+        <a href="#forecast" data-tab="forecast">Forecast</a>
+        <a href="#model" data-tab="model">Model</a>
       </nav>
+      <button class="link-btn about-btn" type="button" id="openAbout">About the data</button>
     </div>
   </header>
 
-  <div id="test-banner" class="banner" hidden>
-    Showing <b>FAKE test data</b>. Run <code>pipeline/build.py</code> on the real Kaggle CSV before the demo.
+  <div class="notice" id="testNotice" hidden>
+    Sample data. Run <code>pipeline/build.py</code> on the Kaggle dataset to see real results.
   </div>
 
-  <main class="wrap">
-    <section class="kpis" id="kpis"></section>
+  <main id="main" tabindex="-1">
+    <!-- Loading / error states (replaced once data loads) -->
+    <div class="state" id="stateLoading" role="status">
+      <div class="skeleton sk-title"></div>
+      <div class="skeleton sk-row"></div>
+      <div class="skeleton sk-block"></div>
+      <span class="sr-only">Loading data</span>
+    </div>
+    <div class="state state-error" id="stateError" hidden role="alert">
+      <h1>Couldn't load the data</h1>
+      <p id="errorText"></p>
+      <button class="btn" type="button" id="retry">Try again</button>
+    </div>
 
-    <!-- ===================== SCHEDULER ===================== -->
-    <section id="scheduler" class="card">
-      <div class="section-head">
-        <h2>Roadwork scheduler</h2>
-        <p>Pick a city and month. The Random Forest model predicts how long a closure would last if it started in each
-          of the 168 weekday-hour slots; the score also considers existing roadwork activity and typical traffic.
-          <b>Lower score = less disruption.</b></p>
+    <!-- ============ SCHEDULER ============ -->
+    <section class="view" id="view-scheduler" data-view="scheduler" hidden aria-labelledby="h-scheduler">
+      <div class="view-head">
+        <h1 id="h-scheduler">When should we close the road?</h1>
       </div>
-      <div class="controls">
-        <label>City <select id="city"></select></label>
-        <label>Month <select id="month"></select></label>
-        <label>Duration weight <input type="range" id="wD" min="0" max="10" value="4"><span id="wDv"></span></label>
-        <label>Existing activity weight <input type="range" id="wA" min="0" max="10" value="2"><span id="wAv"></span></label>
-        <label>Traffic weight <input type="range" id="wT" min="0" max="10" value="4"><span id="wTv"></span></label>
+
+      <div class="toolbar">
+        <label class="field">
+          <span>City</span>
+          <select id="city"></select>
+        </label>
+        <label class="field field-month">
+          <span>Month</span>
+          <select id="month"></select>
+        </label>
+        <button class="btn-ghost" type="button" id="toggleWeights" aria-expanded="false" aria-controls="weights">
+          Adjust weights
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+        </button>
       </div>
-      <div class="recs">
-        <div>
-          <h3 class="good">Best time slots</h3>
-          <ol id="best" class="slots"></ol>
+
+      <div class="weights" id="weights" hidden>
+        <label class="weight">
+          <span class="weight-name">Closure length <i class="tip" tabindex="0" data-tip="Predicted by the Random Forest model for this city, month and start time.">?</i></span>
+          <input type="range" id="wD" min="0" max="10" value="4">
+          <output for="wD" id="wDv">4</output>
+        </label>
+        <label class="weight">
+          <span class="weight-name">Existing roadwork <i class="tip" tabindex="0" data-tip="How many past closures in this city started in that slot. Avoids stacking work.">?</i></span>
+          <input type="range" id="wA" min="0" max="10" value="2">
+          <output for="wA" id="wAv">2</output>
+        </label>
+        <label class="weight">
+          <span class="weight-name">Traffic <i class="tip" tabindex="0" data-tip="Typical urban traffic by hour. A standard assumption, not from this dataset.">?</i></span>
+          <input type="range" id="wT" min="0" max="10" value="4">
+          <output for="wT" id="wTv">4</output>
+        </label>
+        <button class="link-btn" type="button" id="resetWeights">Reset</button>
+      </div>
+
+      <div class="empty" id="schedEmpty" hidden>
+        <p>No city has enough closures to make a recommendation. Run the pipeline with more states.</p>
+      </div>
+
+      <div class="rec" id="rec">
+        <div class="rec-main">
+          <p class="rec-label">Best time to start</p>
+          <p class="rec-slot" id="bestSlot">–</p>
+          <p class="rec-meta" id="bestMeta"></p>
         </div>
-        <div>
-          <h3 class="bad">Avoid these slots</h3>
-          <ol id="worst" class="slots"></ol>
+        <div class="rec-lists">
+          <div>
+            <p class="rec-label">Also good</p>
+            <ul class="chips" id="alsoGood"></ul>
+          </div>
+          <div>
+            <p class="rec-label">Avoid</p>
+            <ul class="chips chips-avoid" id="avoid"></ul>
+          </div>
+        </div>
+        <button class="btn-ghost copy" type="button" id="copyRec">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H10" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
+          Copy
+        </button>
+      </div>
+
+      <div class="heat-head">
+        <h2>Disruption by day and start hour</h2>
+        <div class="scale" aria-hidden="true">
+          <span>Less</span><span class="scale-bar"></span><span>More</span>
         </div>
       </div>
-      <h3>Disruption score by weekday and start hour</h3>
-      <div class="heat-wrap"><div id="heat" class="heat"></div></div>
-      <div class="legend"><span>Low disruption</span><div class="legend-bar"></div><span>High disruption</span></div>
-      <div id="cell-info" class="cell-info">Hover a cell to see why it scored that way.</div>
-      <p class="note">Score = duration weight × (predicted closure length, scaled 0–1 within this city and month)
-        + activity weight × (share of historical closures that start in that slot)
-        + traffic weight × (typical urban traffic level for that hour). The traffic curve is a standard assumption,
-        not learned from this dataset.</p>
+      <div class="heat-scroll">
+        <div class="heat" id="heat" role="grid" tabindex="0"
+             aria-label="Disruption score for each weekday and start hour. Use arrow keys to move."></div>
+      </div>
+      <p class="detail" id="cellDetail" aria-live="polite">Hover or tap a cell to see why.</p>
     </section>
 
-    <!-- ===================== WHEN ===================== -->
-    <section id="when" class="card">
-      <div class="section-head">
-        <h2>When do closures happen?</h2>
-        <p id="when-insight"></p>
+    <!-- ============ PATTERNS ============ -->
+    <section class="view" id="view-patterns" data-view="patterns" hidden aria-labelledby="h-patterns">
+      <div class="view-head view-head-split">
+        <h1 id="h-patterns">When closures happen</h1>
+        <div class="seg" role="radiogroup" aria-label="Measure">
+          <button type="button" role="radio" aria-checked="true" data-metric="count">Closures</button>
+          <button type="button" role="radio" aria-checked="false" data-metric="median_hrs">Median length</button>
+        </div>
       </div>
-      <div class="grid2">
-        <div class="chart"><canvas id="cHour"></canvas></div>
-        <div class="chart"><canvas id="cDow"></canvas></div>
-        <div class="chart"><canvas id="cMonth"></canvas></div>
-        <div class="chart"><canvas id="cYear"></canvas></div>
-      </div>
-    </section>
-
-    <!-- ===================== WHERE ===================== -->
-    <section id="where" class="card">
-      <div class="section-head">
-        <h2>Where are the hotspots?</h2>
-        <p id="where-insight"></p>
-      </div>
-      <div id="map"></div>
-      <div class="grid2">
-        <div class="chart"><canvas id="cStates"></canvas></div>
-        <div class="chart"><canvas id="cCities"></canvas></div>
+      <dl class="facts" id="patternFacts"></dl>
+      <div class="chart-grid">
+        <figure class="chart-cell"><figcaption>Hour of day</figcaption><div class="chart"><canvas id="cHour"></canvas></div></figure>
+        <figure class="chart-cell"><figcaption>Day of week</figcaption><div class="chart"><canvas id="cDow"></canvas></div></figure>
+        <figure class="chart-cell"><figcaption>Month</figcaption><div class="chart"><canvas id="cMonth"></canvas></div></figure>
+        <figure class="chart-cell"><figcaption>Year</figcaption><div class="chart"><canvas id="cYear"></canvas></div></figure>
       </div>
     </section>
 
-    <!-- ===================== FORECAST ===================== -->
-    <section id="forecast" class="card">
-      <div class="section-head">
-        <h2>Monthly forecast</h2>
-        <p id="fc-insight"></p>
+    <!-- ============ HOTSPOTS ============ -->
+    <section class="view" id="view-hotspots" data-view="hotspots" hidden aria-labelledby="h-hotspots">
+      <div class="view-head">
+        <h1 id="h-hotspots">Where closures cluster</h1>
       </div>
-      <div class="chart tall"><canvas id="cForecast"></canvas></div>
+      <dl class="facts" id="hotFacts"></dl>
+      <div class="hot-layout">
+        <div class="map-wrap">
+          <div id="map" aria-label="Map of closure density"></div>
+          <div class="map-legend">
+            <span><i class="dot dot-busy"></i>Busy area</span>
+            <span><i class="dot dot-hot"></i>Hotspot</span>
+            <span class="muted">Circle size = number of closures</span>
+          </div>
+        </div>
+        <div class="rank">
+          <div class="seg seg-small" role="radiogroup" aria-label="Ranking">
+            <button type="button" role="radio" aria-checked="true" data-rank="cities">Cities</button>
+            <button type="button" role="radio" aria-checked="false" data-rank="states">States</button>
+          </div>
+          <ol class="bars" id="rankList"></ol>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ FORECAST ============ -->
+    <section class="view" id="view-forecast" data-view="forecast" hidden aria-labelledby="h-forecast">
+      <div class="view-head">
+        <h1 id="h-forecast">Closures per month</h1>
+      </div>
+      <dl class="facts" id="fcFacts"></dl>
+      <div class="chart chart-tall"><canvas id="cForecast"></canvas></div>
       <table class="tbl" id="fcTable"></table>
     </section>
 
-    <!-- ===================== MODEL ===================== -->
-    <section id="model" class="card">
-      <div class="section-head">
-        <h2>Closure-duration model</h2>
-        <p id="model-insight"></p>
+    <!-- ============ MODEL ============ -->
+    <section class="view" id="view-model" data-view="model" hidden aria-labelledby="h-model">
+      <div class="view-head">
+        <h1 id="h-model">Closure length model</h1>
       </div>
-      <div class="grid2">
-        <table class="tbl" id="modelTable"></table>
-        <div class="chart tall"><canvas id="cImp"></canvas></div>
-      </div>
-    </section>
-
-    <!-- ===================== ABOUT ===================== -->
-    <section id="about" class="card">
-      <h2>About this project</h2>
-      <div class="grid2 about">
+      <dl class="facts" id="modelFacts"></dl>
+      <div class="model-layout">
         <div>
-          <h3>Pipeline</h3>
-          <ol>
-            <li>Load and clean the Kaggle closures dataset (5 min – 30 day closures kept).</li>
-            <li>Feature engineering: hour, weekday, month, rush hour, night, location, city activity, nearby road features, weather.</li>
-            <li>Exploratory analysis of time patterns and durations.</li>
-            <li>Hotspot detection on a lat/lng grid (z-score of closure density).</li>
-            <li>Monthly forecasting: SARIMA vs. seasonal-naive baseline, evaluated with MAPE.</li>
-            <li>Closure-duration prediction: Random Forest vs. Linear Regression vs. median baseline (random 80/20 split, Year as a feature).</li>
-            <li>Scheduler: Random Forest predictions for every month × weekday × hour slot in the busiest cities.</li>
-          </ol>
+          <h2>Model comparison</h2>
+          <table class="tbl" id="modelTable"></table>
+          <details class="more">
+            <summary>How it was tested</summary>
+            <p id="modelSplit"></p>
+          </details>
         </div>
         <div>
-          <h3>Tech</h3>
-          <p>Python, pandas, NumPy, scikit-learn, statsmodels, Matplotlib · HTML, CSS, JavaScript, Chart.js, Leaflet · Vercel.</p>
-          <h3>Data</h3>
-          <p id="source"></p>
+          <h2>What drives closure length</h2>
+          <ol class="bars bars-plain" id="impList"></ol>
+          <button class="link-btn" type="button" id="impMore">Show all features</button>
         </div>
       </div>
     </section>
   </main>
 
-  <footer class="wrap foot" id="foot"></footer>
+  <!-- ============ ABOUT (dialog) ============ -->
+  <dialog id="about" aria-labelledby="aboutTitle">
+    <div class="dlg-head">
+      <h2 id="aboutTitle">About the data</h2>
+      <button class="icon-btn" type="button" id="closeAbout" aria-label="Close">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6"/></svg>
+      </button>
+    </div>
+    <dl class="stats" id="aboutStats"></dl>
+    <h3>How it works</h3>
+    <ol class="steps">
+      <li>Clean 6.2M closure records (keep closures from 5 minutes to 30 days).</li>
+      <li>Add time, location, road-feature and weather features.</li>
+      <li>Find patterns by hour, day, month and year, and hotspot areas on a 0.25° grid.</li>
+      <li>Forecast monthly closures with SARIMA.</li>
+      <li>Train a Random Forest to predict how long a closure lasts.</li>
+      <li>Score every weekday-hour slot in the 30 busiest cities.</li>
+    </ol>
+    <h3>Disruption score</h3>
+    <p class="formula">Weighted average of predicted closure length, existing roadwork in that slot, and typical traffic. Each part is scaled 0–1; lower is better.</p>
+    <h3>Source</h3>
+    <p id="aboutSource"></p>
+    <p class="muted small">Built with Python, pandas, scikit-learn, statsmodels, Chart.js and Leaflet.</p>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
